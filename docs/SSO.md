@@ -73,11 +73,11 @@ AWS IAM Identity Center はカスタム SAML 2.0 アプリを複数登録でき�
 
 ### アプリの追加手順（共通）
 
-1. AWSコンソール → **IAM Identity Center** → **アプリケーション** → **アプリケーションの追加**
-2. 「カスタム SAML 2.0 アプリケーションを追加する」を選択
+1. AWSコンソール → **IAM Identity Center** → **アプリケーション** → **Customer managed** タブ → **アプリケーションの追加**
+2. 「カスタム SAML 2.0 アプリケーションを追加する」を選択（「I have an application I want to set up」→「SAML 2.0」）
 3. アプリ名を入力（例: `GROWI`、`GitLab`、`Redmine`）
-4. **IAM Identity Center SAML メタデータファイル**をダウンロードしておく（各サービスの設定で使用）
-5. ACS URL と Audience（Issuer）を入力（各サービスの節で値を確認）
+4. **IAM Identity Center SAML メタデータファイル** と **IAM Identity Center 証明書** をダウンロードしておく（各サービスの設定で使用）
+5. **Application metadata** で「Manually type your metadata values」を選択し、ACS URL と Audience（Issuer）を入力（各サービスの節で値を確認）
 6. 保存後、**ユーザーとグループを割り当て** でアクセスを許可するメンバーを追加
 
 ### 属性マッピング（アプリごとに設定）
@@ -98,12 +98,38 @@ AWS IAM Identity Center はカスタム SAML 2.0 アプリを複数登録でき�
 
 | 項目 | 値 |
 |---|---|
-| ACS URL | `https://<GROWI_DOMAIN>/_passport/saml/callback` |
+| ACS URL | `https://<GROWI_DOMAIN>/passport/saml/callback` |
 | Audience（Issuer） | `https://<GROWI_DOMAIN>/` |
+
+### GROWI 側の設定（管理画面）
+
+管理画面 → **セキュリティ設定**（`/admin/security`）→ **認証機構設定** → **SAML** タブ
+
+1. SAML を **有効化** する
+2. 有効化後に表示される **コールバックURL** を確認し、IAM Identity Center の ACS URL に使用する
+3. 以下を入力する
+
+| 設定項目 | 入力値 |
+|---|---|
+| エントリーポイント | メタデータXMLの `SingleSignOnService Location` の値 |
+| 発行者（Issuer） | `https://<GROWI_DOMAIN>/` |
+| 証明書 | メタデータXMLの `X509Certificate` の値（`-----BEGIN CERTIFICATE-----` / `-----END CERTIFICATE-----` で囲む） |
+
+4. 属性マッピングを設定する
+
+| 属性マッピング項目 | 入力値 |
+|---|---|
+| ID | `email` |
+| ユーザー名 | `email` |
+| メールアドレス | `email` |
+| 名（firstName） | `firstName` |
+| 姓（lastName） | `lastName` |
+
+5. 「更新」ボタンで保存する
 
 ### GROWI 側の設定（docker-compose.yml）
 
-`app` サービスの `environment` に以下を追加します。
+管理画面の代わりに環境変数で設定することもできます。`app` サービスの `environment` に以下を追加します。
 
 ```yaml
 environment:
@@ -174,7 +200,7 @@ gitlab_rails['omniauth_providers'] = [
       assertion_consumer_service_url: "https://<GITLAB_DOMAIN>/users/auth/saml/callback",
       idp_sso_target_url:             "<IAM Identity Center の SSO URL>",
       issuer:                         "https://<GITLAB_DOMAIN>",
-      idp_cert_fingerprint:           "<IdP 証明書の SHA256 フィンガープリント>",
+      idp_cert:                       "-----BEGIN CERTIFICATE-----\n<ダウンロードした IAM Identity Center 証明書の内容>\n-----END CERTIFICATE-----",
       name_identifier_format:         "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
       attribute_statements: {
         email:      ["email"],
@@ -186,6 +212,11 @@ gitlab_rails['omniauth_providers'] = [
   }
 ]
 ```
+
+> **`idp_cert` vs `idp_cert_fingerprint`:**
+> フィンガープリントの代わりにフル証明書（`idp_cert`）を使うと、SHA1/SHA256 のアルゴリズム指定が不要で確実です。
+> フィンガープリントを使う場合は `openssl x509 -noout -fingerprint -sha256 -in cert.pem` で SHA256 値を取得し、
+> GitLab 17.10 以前では `idp_cert_fingerprint_algorithm: "http://www.w3.org/2001/04/xmlenc#sha256"` の追記も必要です。
 
 設定を反映します。
 
@@ -255,7 +286,7 @@ sudo systemctl restart redmine  # または apache/nginx の再起動
 
 ### 証明書のローテーション
 
-IAM Identity Center の SAML 署名証明書が更新された場合、**全サービスの `SAML_CERT` / `idp_cert_fingerprint` を同時に更新**する必要があります。
+IAM Identity Center の SAML 署名証明書が更新された場合、**全サービスの `SAML_CERT` / `idp_cert` を同時に更新**する必要があります。
 更新漏れがあるとそのサービスにログインできなくなります。
 
 証明書の有効期限は IAM Identity Center コンソールの「設定 → 認証」で確認できます。
