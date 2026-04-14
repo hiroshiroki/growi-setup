@@ -4,6 +4,79 @@ AWS IAM Identity Center を IdP として GROWI・GitLab・Redmine に SSO を�
 
 ---
 
+## 基礎知識
+
+### 認証と認可
+
+| 概念 | 問い | 例 |
+|---|---|---|
+| **認証**（Authentication） | 「あなたは誰ですか？」 | IDとパスワードで本人確認 |
+| **認可**（Authorization） | 「あなたは何をしていいですか？」 | 管理者だけが設定画面にアクセスできる |
+
+SSO（シングルサインオン）は主に**認証**の仕組みです。
+
+### SSO（シングルサインオン）
+
+一度ログインすれば、複数のサービスに再ログインなしでアクセスできる仕組みです。
+
+```
+SSO なし：GROWI でログイン・GitLab でログイン・Redmine でログイン（3回）
+SSO あり：IAM Identity Center で1回ログイン → 全サービスに入れる
+```
+
+### IdP と SP
+
+| 用語 | 正式名称 | 役割 | このプロジェクトでの例 |
+|---|---|---|---|
+| **IdP** | Identity Provider | 「誰か」を管理・認証するサーバー | AWS IAM Identity Center |
+| **SP** | Service Provider | IdP に認証を依頼するサービス | GROWI・GitLab・Redmine |
+
+### SAML と OIDC
+
+どちらも「IdP が認証した結果を SP に伝える」ためのプロトコルです。
+
+| 比較軸 | SAML 2.0 | OIDC |
+|---|---|---|
+| 登場年 | 2002年 | 2014年 |
+| データ形式 | XML（重い・複雑） | JSON / JWT（軽い・シンプル） |
+| 設定難易度 | 高い（証明書管理が必要） | 低い（`/.well-known/openid-configuration` で自動設定） |
+| モバイル・API 対応 | 苦手 | 得意 |
+| IAM Identity Center 対応 | ✅ カスタムアプリ登録可 | ❌ 一般 Web アプリには非対応 |
+
+### Keycloak
+
+オープンソースの認証基盤サーバー（Red Hat 製）。SAML・OIDC の両方を話せる IdP として機能します。
+
+IAM Identity Center は OIDC を一般 Web アプリに使えないため、Keycloak を中継させることで OIDC 構成が実現できます。
+
+```
+IAM Identity Center
+  │ SAML（社員の身元を管理）
+  ↓
+Keycloak（SAML を受け取り OIDC で各サービスに転送）
+  │ OIDC
+  ├─→ GROWI
+  ├─→ GitLab
+  └─→ Redmine
+```
+
+### IAM Identity Center と Cognito の違い
+
+どちらも AWS の認証サービスですが、**対象ユーザーが根本的に異なります**。
+
+| 比較軸 | IAM Identity Center | Cognito |
+|---|---|---|
+| 対象ユーザー | **社員**（固定メンバー） | **一般ユーザー**（不特定多数） |
+| 主な用途 | 社内ツールへの SSO | 自社アプリの認証機能実装 |
+| ユーザー登録 | 管理者が追加（セルフ登録不可） | ユーザーが自分でサインアップ |
+| 想定規模 | 数人〜数千人 | 数人〜数億人 |
+| 料金 | 無料 | 月 50,000 MAU まで無料・以降従量課金 |
+| プロトコル | SAML（外部アプリ向け） | OIDC / OAuth 2.0 |
+
+このプロジェクト（社員向け社内ツールへの SSO）には **IAM Identity Center** が適切です。
+
+---
+
 ## SAML と OIDC どちらを使うか
 
 **AWS IAM Identity Center を IdP とする場合は SAML 一択です。**
@@ -54,6 +127,8 @@ AWS IAM Identity Center はカスタム SAML 2.0 アプリを複数登録でき�
 5. [Redmine の設定](#5-redmine-の設定)
 6. [共通の運用注意事項](#6-共通の運用注意事項)
 7. [OIDC 構成（Keycloak 経由）](#7-oidc-構成keycloak-経由)
+
+> 用語が分からない場合は冒頭の [基礎知識](#基礎知識) を参照してください。
 
 ---
 
