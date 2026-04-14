@@ -127,6 +127,7 @@ AWS IAM Identity Center はカスタム SAML 2.0 アプリを複数登録でき�
 5. [Redmine の設定](#5-redmine-の設定)
 6. [共通の運用注意事項](#6-共通の運用注意事項)
 7. [OIDC 構成（Keycloak 経由）](#7-oidc-構成keycloak-経由)
+8. [IAM ロール運用からの移行](#8-iam-ロール運用からの移行)
 
 > 用語が分からない場合は冒頭の [基礎知識](#基礎知識) を参照してください。
 
@@ -485,6 +486,124 @@ sudo systemctl restart redmine
 | Redmine プラグイン | メンテ終了済み | 2026年更新・Redmine 7.x 対応 |
 | IAM Identity Center との連携 | 直接接続 | SAML フェデレーション経由 |
 | 推奨シーン | Keycloak 導入コストを避けたい | Redmine SSO を安定させたい・OIDC で統一したい |
+
+---
+
+## 8. IAM ロール運用からの移行
+
+「IAM ユーザーでログイン → IAM ロールにスイッチ」という運用は、Identity Center への移行に最も向いているパターンです。
+
+### 現在の構成との対応関係
+
+やっていることは同じで、**手動のロールスイッチが自動化されるイメージ**です。
+
+```
+現在：
+  IAM ユーザー（ログイン用）
+    │ AssumeRole（ロールスイッチ・手動）
+    ↓
+  IAM ロール（実際の権限）
+
+移行後：
+  IAM Identity Center（ログイン）
+    │ AssumeRole（自動）
+    ↓
+  Permission Set（= IAM ロールの後継）
+```
+
+Permission Set の実態は各 AWS アカウントに自動作成される IAM ロールです（`AWSReservedSSO_<名前>_<ランダム文字列>` という名前）。
+
+### 移行前後の操作比較
+
+**コンソールログイン**
+
+| | 移行前 | 移行後 |
+|---|---|---|
+| ログイン | IAM ユーザー名＋パスワード | Identity Center ポータル（SSO） |
+| ロール切替 | 右上メニュー → アカウントID・ロール名を手入力 | ポータル画面でアカウントと Permission Set をクリック |
+
+**AWS CLI**
+
+```bash
+# 移行前：assume_role プロファイル
+[profile developer]
+role_arn = arn:aws:iam::123456789012:role/DeveloperRole
+source_profile = default
+
+# 移行後：sso プロファイル（aws configure sso で自動生成）
+[profile developer]
+sso_start_url  = https://xxxxx.awsapps.com/start
+sso_account_id = 123456789012
+sso_role_name  = Developer
+```
+
+```bash
+# 一時認証情報の取得（ブラウザが開いてログイン）
+aws sso login --profile developer
+```
+
+### 移行手順
+
+**Step 1: 現在のロール構成を棚卸し**
+
+```
+確認項目：
+  ・IAM ロールの種類と権限（Admin / Developer / ReadOnly など）
+  ・誰がどのロールを使っているか
+  ・対象の AWS アカウント数
+```
+
+**Step 2: Permission Set を作成**
+
+現在の IAM ロールに対応する Permission Set を Identity Center で作成します。既存のインラインポリシー・カスタム管理ポリシーはそのままコピーできます。
+
+| 現在の IAM ロール | Identity Center Permission Set |
+|---|---|
+| AdminRole | AdministratorAccess |
+| DeveloperRole | Developer（既存ポリシーをコピー） |
+| ReadOnlyRole | ReadOnlyAccess |
+
+**Step 3: ユーザーを登録・アサイン**
+
+```
+IAM ユーザー 1人ずつ → Identity Center ユーザーに追加
+  ↓
+アカウント × Permission Set をアサイン
+```
+
+**Step 4: 動作確認後に IAM ユーザーを無効化・削除**
+
+```
+1. Identity Center 経由でのログイン・操作を確認
+2. IAM ユーザーのパスワード・アクセスキーを無効化
+3. 問題なければ IAM ユーザーを削除
+```
+
+### 移行しても変わらないもの
+
+以下は Identity Center の対象外のため、**そのまま何も変更不要**です。
+
+| 対象 | 理由 |
+|---|---|
+| EC2・Lambda・ECS の実行ロール | 機械が使うロールは対象外 |
+| S3 バケットポリシーの Principal | サービスロールの ARN は変わらない |
+| CodePipeline・GitHub Actions の OIDC ロール | これも機械間認証 |
+| 既存の手動作成 IAM ロール | 残っても問題なし（サービスが使うものはそのまま） |
+
+### マルチアカウント構成の場合
+
+ロールスイッチを複数アカウントで使っている場合、Identity Center は特に効果的です。
+
+```
+移行前：
+  各アカウントに IAM ロールを個別作成
+  信頼ポリシーに IAM ユーザーの ARN を記載
+  → アカウントが増えるたびに管理が煩雑
+
+移行後：
+  Identity Center で Permission Set を1回作成
+  → 対象アカウントにアサインするだけで全アカウントにロールが自動展開
+```
 
 ---
 
